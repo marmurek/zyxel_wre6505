@@ -8,6 +8,10 @@ https://fccid.io/I88WRE6505/Internal-Photos/internal-photos-2328908.html
 
 ## Structure
 
+	docs/openwrt-port.md
+
+current state of the OpenWrt 25.12 port: hardware, port design, building, installation, updating to newer OpenWrt releases, open items
+
 	docs/backup-and-recovery.md
 
 how to back up the full flash from the vendor firmware and how to restore it (U-Boot TFTP, OpenWrt, SPI programmer)
