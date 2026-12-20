@@ -54,14 +54,14 @@ md5sum mtd0_ALL.bin
 Split the dump into partitions and compare each with the hashes computed on the device:
 
 ```sh
-cut() { dd if=mtd0_ALL.bin of=$1 bs=64k skip=$(( $2 / 0x10000 )) count=$(( $3 / 0x10000 )) status=none; }
-cut mtd1_Bootloader.bin 0x0      0x30000
-cut mtd2_Config.bin     0x30000  0x10000
-cut mtd3_Factory.bin    0x40000  0x10000
-cut mtd4_Kernel.bin     0x50000  0x120000
-cut mtd5_RootFS.bin     0x170000 0x690000
-cut mtd6_EDINVRAM.bin   0x7f0000 0x10000
-cut mtd7_EDIENVRAM.bin  0x7e0000 0x10000
+extract() { dd if=mtd0_ALL.bin of=$1 bs=64k skip=$(( $2 / 0x10000 )) count=$(( $3 / 0x10000 )) status=none; }
+extract mtd1_Bootloader.bin 0x0      0x30000
+extract mtd2_Config.bin     0x30000  0x10000
+extract mtd3_Factory.bin    0x40000  0x10000
+extract mtd4_Kernel.bin     0x50000  0x120000
+extract mtd5_RootFS.bin     0x170000 0x690000
+extract mtd6_EDINVRAM.bin   0x7f0000 0x10000
+extract mtd7_EDIENVRAM.bin  0x7e0000 0x10000
 ```
 
 Create the restore image for U-Boot (vendor kernel + rootfs, without the EDI* partitions):
@@ -86,8 +86,13 @@ Press a key on the UART console during the boot countdown:
 | `4` | U-Boot command line. |
 | `7`, `9` | Write the bootloader. **Do not use.** |
 
-Defaults: device 192.168.1.6, TFTP server 192.168.1.5, file name `WRE6505_V1.00(AAQB.0)B5_upg.bin`.
-The prompts are pre-filled with the default value and can be edited with backspace.
+The prompts for device IP, server IP and file name are pre-filled from the U-Boot environment and can be
+edited with backspace. Factory values on the tested unit: device 192.168.2.1, server 192.168.2.100,
+file name `WRE6505_V1.00(AAQB.0)B5_upg.bin`.
+
+Options `1` and `2` store the entered values in the U-Boot environment (`saveenv`, first 4 KiB of the
+`Config` partition), so option `1` is not completely free of flash writes. Only that block changes;
+Bootloader, Factory, kernel, rootfs and the Ralink NVRAM block at Config+0x2000 stay untouched.
 
 The bootloader lies outside every area that OpenWrt or the TFTP options write to (the OpenWrt `u-boot`
 partition is read-only), so the menu stays available even if the installed firmware does not boot.
@@ -106,28 +111,55 @@ The image ends at 0x7e0000, so Bootloader, Config, Factory and the EDI* partitio
 Verified without writing to flash: option `1` with `oem_firmware_0x50000-0x7e0000.bin` transfers 7929856 bytes,
 passes `Verifying Checksum ... OK` and boots the vendor kernel from RAM, which then mounts the rootfs from flash.
 Option `1` with `mtd4_Kernel.bin` alone fails with `Bad Data CRC` (see the uImage note above).
+The same test passes with `tools/tftpd.py` as the server: 7929856 bytes in one transfer, checksum OK,
+vendor firmware boots from RAM. Entering the values already stored in the environment leaves the `Config`
+partition unchanged.
 
 ### OpenWrt is running
 
-The OpenWrt `firmware` partition starts at 0x50000 and is 0x790000 bytes long, the same area as the restore image:
+The OpenWrt `firmware` partition starts at 0x50000 and is 0x790000 bytes long, the same area as the restore image.
+OpenWrt has no SFTP server, so current OpenSSH `scp` needs `-O` (legacy SCP protocol):
 
 ```sh
-scp oem_firmware_0x50000-0x7e0000.bin root@192.168.1.1:/tmp/
+scp -O oem_firmware_0x50000-0x7e0000.bin root@192.168.1.1:/tmp/
+```
+
+OpenWrt booted from RAM (initramfs) does not use the flash, so the partition can be written directly:
+
+```sh
 mtd -r write /tmp/oem_firmware_0x50000-0x7e0000.bin firmware
+```
+
+OpenWrt installed in flash runs from the `firmware` partition itself. Use `sysupgrade`, which moves to a RAM
+root before writing; `-F` accepts the vendor image without OpenWrt metadata, `-n` skips the configuration backup:
+
+```sh
+sysupgrade -F -n /tmp/oem_firmware_0x50000-0x7e0000.bin
 ```
 
 ### U-Boot is broken (no menu on UART)
 
 Use an SPI programmer (e.g. CH341A **switched to 3.3 V**) with a SOIC8 clip on the MX25L6405D/6406E,
-with the board unpowered, and write the full dump:
+with the board unpowered. The chip IDs of MX25L6405D and MX25L6406E/6408E are identical, so flashrom asks
+for a chip definition: run `flashrom -p ch341a_spi` first and pass one of the listed names with `-c`.
+Then write the full dump (flashrom verifies after writing):
 
 ```sh
-flashrom -p ch341a_spi -r before_restore.bin
-flashrom -p ch341a_spi -w mtd0_ALL.bin
+flashrom -p ch341a_spi -c "<chip>" -r before_restore.bin
+flashrom -p ch341a_spi -c "<chip>" -w mtd0_ALL.bin
 ```
 
 This restores the whole flash, including U-Boot, Factory and the EDI* partitions.
 
 ### Only Factory is damaged
 
-Write `mtd3_Factory.bin` back at 0x40000, preferably with an SPI programmer.
+flashrom writes the whole chip, so put the Factory backup into a fresh read of the chip and write that back.
+Only the 64 KiB at 0x40000 differ, the rest is the current content:
+
+```sh
+flashrom -p ch341a_spi -c "<chip>" -r current.bin
+cp current.bin fixed.bin
+dd if=mtd3_Factory.bin of=fixed.bin bs=64k seek=4 conv=notrunc
+cmp -l current.bin fixed.bin | awk '{ if ($1 - 1 < 262144 || $1 - 1 >= 327680) bad = 1 } END { exit bad }' && echo "only Factory differs"
+flashrom -p ch341a_spi -c "<chip>" -w fixed.bin
+```
