@@ -8,6 +8,14 @@ https://fccid.io/I88WRE6505/Internal-Photos/internal-photos-2328908.html
 
 ## Structure
 
+	docs/backup-and-recovery.md
+
+how to back up the full flash from the vendor firmware and how to restore it (U-Boot TFTP, OpenWrt, SPI programmer)
+
+	tools/tftpd.py
+
+minimal read-only TFTP server for the U-Boot recovery menu
+
 	openwrt/
 
 contains essentials to add to a checkout of the openwrt git tree, to be able to compile an identical initramfs-kernel.bin
