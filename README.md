@@ -12,6 +12,14 @@ https://fccid.io/I88WRE6505/Internal-Photos/internal-photos-2328908.html
 
 how to back up the full flash from the vendor firmware and how to restore it (U-Boot TFTP, OpenWrt, SPI programmer)
 
+	docs/openwrt-test-results.md
+
+results of the OpenWrt 25.12 port tests booted from RAM: hardware checks, WPA3, iperf3 throughput, open 2.4 GHz questions
+
+	docs/openwrt-buttons-and-leds.md
+
+what the buttons, the AP/Repeater switch and the LEDs do in the OpenWrt image, and how to change it
+
 	tools/tftpd.py
 
 minimal read-only TFTP server for the U-Boot recovery menu
