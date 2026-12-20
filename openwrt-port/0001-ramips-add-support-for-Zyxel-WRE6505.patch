@@ -1,0 +1,272 @@
+From: Wojciech Marmurowicz
+Subject: [PATCH] ramips: add support for Zyxel WRE6505 v1
+
+Base: openwrt/openwrt openwrt-25.12 (28b2ec1, v25.12.7)
+
+Hardware:
+- SoC: MediaTek MT7620A (580 MHz), 2.4 GHz 2T2R b/g/n (rt2800-soc)
+- 5 GHz: MediaTek MT7610EN on PCIe, 1T1R ac (mt76x0e)
+- Flash: 8 MiB SPI NOR (MX25L6405D)
+- RAM: 64 MiB DDR2
+- Ethernet: 1x 10/100 (MT7620 switch port 4, swconfig)
+- Buttons: WPS, AP/Repeater slide switch
+- LEDs: power, LAN, 2.4G green/red, 5G green/red, WPS
+- UART: 57600 8N1 (uartlite)
+
+MAC addresses (as in the vendor firmware):
+- LAN, 2.4 GHz: factory 0x4
+- 5 GHz: factory 0x8004 (label + 1)
+
+Installation: U-Boot menu over UART, option 1 (TFTP to RAM) for the
+initramfs image, option 2 (TFTP and write to flash) for sysupgrade.bin.
+
+diff --git a/target/linux/ramips/dts/mt7620a_zyxel_wre6505.dts b/target/linux/ramips/dts/mt7620a_zyxel_wre6505.dts
+new file mode 100644
+index 0000000..1d0ae9b
+--- /dev/null
++++ b/target/linux/ramips/dts/mt7620a_zyxel_wre6505.dts
+@@ -0,0 +1,198 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
++
++#include "mt7620a.dtsi"
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/leds/common.h>
++
++/ {
++	compatible = "zyxel,wre6505", "ralink,mt7620a-soc";
++	model = "Zyxel WRE6505 v1";
++
++	aliases {
++		label-mac-device = &ethernet;
++
++		led-boot = &led_power;
++		led-failsafe = &led_power;
++		led-running = &led_power;
++		led-upgrade = &led_power;
++	};
++
++	keys {
++		compatible = "gpio-keys";
++
++		wps {
++			label = "wps";
++			gpios = <&gpio1 1 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_WPS_BUTTON>;
++		};
++
++		/* AP/Repeater slide switch */
++		mode {
++			label = "mode";
++			gpios = <&gpio2 23 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_0>;
++			linux,input-type = <EV_SW>;
++		};
++	};
++
++	leds {
++		compatible = "gpio-leds";
++
++		led_power: power {
++			function = LED_FUNCTION_POWER;
++			color = <LED_COLOR_ID_GREEN>;
++			gpios = <&gpio1 5 GPIO_ACTIVE_LOW>;
++		};
++
++		lan {
++			function = LED_FUNCTION_LAN;
++			color = <LED_COLOR_ID_GREEN>;
++			gpios = <&gpio1 8 GPIO_ACTIVE_LOW>;
++		};
++
++		wlan2g_green {
++			function = LED_FUNCTION_WLAN_2GHZ;
++			color = <LED_COLOR_ID_GREEN>;
++			gpios = <&gpio1 4 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "phy1tpt";
++		};
++
++		wlan2g_red {
++			function = LED_FUNCTION_WLAN_2GHZ;
++			color = <LED_COLOR_ID_RED>;
++			gpios = <&gpio2 20 GPIO_ACTIVE_LOW>;
++		};
++
++		wlan5g_green {
++			function = LED_FUNCTION_WLAN_5GHZ;
++			color = <LED_COLOR_ID_GREEN>;
++			gpios = <&gpio1 9 GPIO_ACTIVE_LOW>;
++			linux,default-trigger = "phy0tpt";
++		};
++
++		wlan5g_red {
++			function = LED_FUNCTION_WLAN_5GHZ;
++			color = <LED_COLOR_ID_RED>;
++			gpios = <&gpio1 0 GPIO_ACTIVE_LOW>;
++		};
++
++		wps {
++			function = LED_FUNCTION_WPS;
++			color = <LED_COLOR_ID_BLUE>;
++			gpios = <&gpio1 3 GPIO_ACTIVE_LOW>;
++		};
++	};
++};
++
++&gpio1 {
++	status = "okay";
++};
++
++&gpio2 {
++	status = "okay";
++};
++
++&state_default {
++	/* LEDs and buttons on GPIO 24-35 (rgmii1) and GPIO 60-71 (rgmii2) */
++	gpio {
++		groups = "rgmii1", "rgmii2";
++		function = "gpio";
++	};
++};
++
++&spi0 {
++	status = "okay";
++
++	flash@0 {
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <10000000>;
++
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			partition@0 {
++				label = "u-boot";
++				reg = <0x0 0x30000>;
++				read-only;
++			};
++
++			partition@30000 {
++				label = "u-boot-env";
++				reg = <0x30000 0x10000>;
++				read-only;
++			};
++
++			partition@40000 {
++				label = "factory";
++				reg = <0x40000 0x10000>;
++				read-only;
++
++				nvmem-layout {
++					compatible = "fixed-layout";
++					#address-cells = <1>;
++					#size-cells = <1>;
++
++					eeprom_factory_0: eeprom@0 {
++						reg = <0x0 0x200>;
++					};
++
++					macaddr_factory_4: macaddr@4 {
++						reg = <0x4 0x6>;
++					};
++
++					eeprom_factory_8000: eeprom@8000 {
++						reg = <0x8000 0x200>;
++					};
++				};
++			};
++
++			partition@50000 {
++				compatible = "denx,uimage";
++				label = "firmware";
++				reg = <0x50000 0x790000>;
++			};
++
++			/* Zyxel configuration: SSID, WPS PIN, serial number */
++			partition@7e0000 {
++				label = "edienvram";
++				reg = <0x7e0000 0x10000>;
++				read-only;
++			};
++
++			partition@7f0000 {
++				label = "edinvram";
++				reg = <0x7f0000 0x10000>;
++				read-only;
++			};
++		};
++	};
++};
++
++&ethernet {
++	nvmem-cells = <&macaddr_factory_4>;
++	nvmem-cell-names = "mac-address";
++};
++
++&wmac {
++	nvmem-cells = <&eeprom_factory_0>;
++	nvmem-cell-names = "eeprom";
++};
++
++&pcie {
++	status = "okay";
++};
++
++&pcie0 {
++	wifi@0,0 {
++		compatible = "mediatek,mt76";
++		reg = <0x0000 0 0 0 0>;
++		ieee80211-freq-limit = <5000000 6000000>;
++		nvmem-cells = <&eeprom_factory_8000>;
++		nvmem-cell-names = "eeprom";
++	};
++};
+diff --git a/target/linux/ramips/image/mt7620.mk b/target/linux/ramips/image/mt7620.mk
+index d5c5ef4..c8991ec 100644
+--- a/target/linux/ramips/image/mt7620.mk
++++ b/target/linux/ramips/image/mt7620.mk
+@@ -1657,3 +1657,13 @@ define Device/zyxel_keenetic-viva
+   SUPPORTED_DEVICES += kng_rc
+ endef
+ TARGET_DEVICES += zyxel_keenetic-viva
++
++define Device/zyxel_wre6505
++  SOC := mt7620a
++  IMAGE_SIZE := 7744k
++  DEVICE_VENDOR := Zyxel
++  DEVICE_MODEL := WRE6505
++  DEVICE_VARIANT := v1
++  DEVICE_PACKAGES := kmod-mt76x0e
++endef
++TARGET_DEVICES += zyxel_wre6505
+diff --git a/target/linux/ramips/mt7620/base-files/etc/board.d/01_leds b/target/linux/ramips/mt7620/base-files/etc/board.d/01_leds
+index af76320..657ea0d 100644
+--- a/target/linux/ramips/mt7620/base-files/etc/board.d/01_leds
++++ b/target/linux/ramips/mt7620/base-files/etc/board.d/01_leds
+@@ -290,6 +290,9 @@ zbtlink,zbt-we1026-h-32m)
+ zbtlink,zbt-we2026)
+ 	ucidef_set_led_netdev "wifi_led" "wifi" "green:wlan" "wlan0"
+ 	;;
++zyxel,wre6505)
++	ucidef_set_led_switch "lan" "lan" "green:lan" "switch0" "0x10"
++	;;
+ esac
+ 
+ board_config_flush
+diff --git a/target/linux/ramips/mt7620/base-files/etc/board.d/02_network b/target/linux/ramips/mt7620/base-files/etc/board.d/02_network
+index 208cb64..0859db3 100644
+--- a/target/linux/ramips/mt7620/base-files/etc/board.d/02_network
++++ b/target/linux/ramips/mt7620/base-files/etc/board.d/02_network
+@@ -70,7 +70,8 @@ ramips_setup_interfaces()
+ 	trendnet,tha103ac|\
+ 	yukai,bocco|\
+ 	zbtlink,zbt-cpe102|\
+-	zte,q7)
++	zte,q7|\
++	zyxel,wre6505)
+ 		ucidef_add_switch "switch0"
+ 		ucidef_add_switch_attr "switch0" "enable" "false"
+ 		ucidef_set_interface_lan "eth0"
