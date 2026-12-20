@@ -1,0 +1,39 @@
+From: Wojciech Marmurowicz
+Subject: [PATCH] ramips: mt7620: WRE6505 factory reset on long WPS press
+
+Base: openwrt/openwrt openwrt-25.12 (28b2ec1), on top of
+0001-ramips-add-support-for-Zyxel-WRE6505.patch.
+
+The WRE6505 has no reset button. Holding the WPS button for at least
+10 seconds runs factoryreset and reboots. Shorter presses keep the WPS
+behaviour. The script lives in the image, so it survives the reset.
+
+Local addition, not intended for upstream submission.
+
+diff --git a/target/linux/ramips/mt7620/base-files/etc/rc.wps/10-factory-reset b/target/linux/ramips/mt7620/base-files/etc/rc.wps/10-factory-reset
+new file mode 100755
+index 0000000..06b6dd4
+--- /dev/null
++++ b/target/linux/ramips/mt7620/base-files/etc/rc.wps/10-factory-reset
+@@ -0,0 +1,21 @@
++#!/bin/sh
++# Factory reset by holding the WPS button for at least 10 seconds.
++# The board has no reset button, so /etc/rc.button/reset never runs.
++# Shorter presses fall through to the WPS scripts (40-wps_ap ignores SEEN >= 3).
++
++. /lib/functions.sh
++
++case "$(board_name)" in
++zyxel,wre6505) ;;
++*) exit 1 ;;
++esac
++
++[ "$ACTION" = "released" ] || exit 1
++[ "$SEEN" -ge 10 ] || exit 1
++grep -q ' /overlay ' /proc/mounts || exit 1
++
++. /etc/diag.sh
++set_state failsafe
++echo "FACTORY RESET" > /dev/console
++factoryreset -y && reboot &
++exit 0
